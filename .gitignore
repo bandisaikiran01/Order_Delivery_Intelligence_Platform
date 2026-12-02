@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+chroma_store/
+logs/predictions.jsonl
+.ipynb_checkpoints/
+.vscode/
