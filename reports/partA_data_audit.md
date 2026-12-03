@@ -190,7 +190,7 @@ All tests use significance level 0.05 and `data/train_imputed.csv` only.
 - Choice of test: test 1 argued against normality, so the Kruskal-Wallis test is used instead of ANOVA.
 - **H0:** delivery time has the same distribution in all five cities. **H1:** at least one city differs.
 - Test: Kruskal-Wallis H test; H = 2.9936; p-value = 0.559; significance level = 0.05.
-- **Decision:** p = 0.5589 >= 0.05: fail to reject H0. City alone does not explain delivery-time differences here, so a single city-independent ETA baseline is reasonable.
+- **Decision:** p = 0.5589 >= 0.05: fail to reject H0. City alone does not explain delivery-time differences here, so a single city-independent ETA baseline is reasonable. Every city has same set of problems like heavy traffic with long waits at signals. Crowded streets and busy roads round the clock and high number of orders, so there is not much difference in which city the average delivery time stays the same.
 
 ### Test 3: payment mode vs cancellation (chi-square test of independence)
 

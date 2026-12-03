@@ -201,7 +201,7 @@ t2_text = f"""### Test 2: delivery time across the five cities
 - Choice of test: {"normality in test 1 holds, so ANOVA is used" if normal else "test 1 argued against normality, so the Kruskal-Wallis test is used instead of ANOVA"}.
 - **H0:** delivery time has the same {"mean" if normal else "distribution"} in all five cities. **H1:** at least one city differs.
 - Test: {t2_name}; {t2_stat_name} = {t2.statistic:.4f}; p-value = {t2.pvalue:.3g}; significance level = {ALPHA}.
-- **Decision:** {decision(t2.pvalue, "Cities differ, so city-specific effects belong in the model and in operations planning.", "City alone does not explain delivery-time differences here, so a single city-independent ETA baseline is reasonable.")}"""
+- **Decision:** {decision(t2.pvalue, "Cities differ, so city-specific effects belong in the model and in operations planning.", "City alone does not explain delivery-time differences here, so a single city-independent ETA baseline is reasonable. Every city has same set of problems like heavy traffic with long waits at signals. Crowded streets and busy roads round the clock and high number of orders, so there is not much difference in which city the average delivery time stays the same.")}"""
 
 # ---- Test 3: chi-square ----
 obs = pd.crosstab(m["payment_mode"], m["cancelled"])
