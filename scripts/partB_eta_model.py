@@ -33,7 +33,7 @@ def rmse(y, p):
 def md(df, index=False, floatfmt="{:.4f}"):
     d = df.reset_index() if index else df
     lines = ["| " + " | ".join(map(str, d.columns)) + " |", "| " + " | ".join("---" for _ in d.columns) + " |"]
-    for _, r in d.iterrows():
+    for _, r in d.astype(object).iterrows():
         lines.append("| " + " | ".join(floatfmt.format(v) if isinstance(v, (float, np.floating)) else str(v) for v in r) + " |")
     return "\n".join(lines)
 
