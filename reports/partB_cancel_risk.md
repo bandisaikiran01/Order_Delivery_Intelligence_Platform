@@ -39,6 +39,8 @@ New and re-confirmed entries for the leakage register (the Stage 1 register stil
 | prep_time_min | excluded | Same decision as Stage 1: the realised kitchen time is not known when the order is placed; the restaurant's typical `avg_prep_min` is used instead. |
 | rider_load | kept | Same decision as Stage 1: known to dispatch at order time. |
 
+The leakage experiment demonstrates why unusually high performance should always be investigated. A test ROC-AUC of 0.9978 is almost perfect and is highly unlikely for a real cancellation prediction problem. The reason is that refund_issued directly reflects the final outcome because every cancelled order receives a refund, while delivery_time_min is only known after the order has completed. Including these variables gives the model access to information that would not exist at prediction time. Therefore, the near-perfect score is evidence of leakage rather than evidence of a genuinely powerful model.
+
 ## 3. Logistic regression
 
 Fitted on the leak-free features (scaled numeric, `drop="first"` dummies, imputation inside the pipeline). Metrics on the
@@ -89,3 +91,8 @@ test set, are scored on original, un-oversampled rows.
 **Best approach by mean cross-validated PR-AUC: (e) XGBoost, scale_pos_weight** (PR-AUC 0.2650).
 The gap to the runner-up ((a) logistic regression, default) is 0.0045, against a fold standard deviation of 0.0282:
 this is a **near-tie** (the gap is smaller than one fold standard deviation); the stated criterion still picks the approach above.
+
+At first glance, the default logistic regression appears strong because it achieves a precision of 0.65, meaning that most orders it flags are genuinely cancelled. However, this comes at the cost of extremely low recall. The model identifies only 13 of the 157 cancelled orders in the test set, missing more than 90% of the cancellations. In a business setting where false negatives are expensive, this behaviour is not desirable. High accuracy and high precision create a positive impression, but both metrics hide the fact that the model rarely raises a cancellation warning.
+
+Applying class weights or SMOTE substantially increases recall by encouraging the model to predict more positive cases. However, the PR-AUC changes very little compared with the default model. This is because class balancing mainly changes how the model converts probabilities into class labels at the 0.5 threshold rather than dramatically improving the ranking of risky orders. Since PR-AUC evaluates ranking quality across all thresholds, similar PR-AUC values indicate that the models have learned roughly the same underlying signal. For this reason, threshold selection is treated as a separate business decision and is tuned later using the actual costs of false positives and false negatives.
+
