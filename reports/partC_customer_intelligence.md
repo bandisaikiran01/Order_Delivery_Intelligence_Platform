@@ -62,7 +62,7 @@ items, order_value_inr, distance_km, prep_time_min, rider_load.
 
 | method | flagged | true positives | precision | recall | F1 |
 | --- | --- | --- | --- | --- | --- |
-| (a) z-score, |z| > 3 | 120 | 120 | 1.0000 | 1.0000 | 1.0000 |
+| (a) z-score, abs(z) > 3 | 120 | 120 | 1.0000 | 1.0000 | 1.0000 |
 | (b) IQR rule (1.5 x IQR) | 156 | 120 | 0.7692 | 1.0000 | 0.8696 |
 | (c) isolation forest, contamination 0.01 | 120 | 117 | 0.9750 | 0.9750 | 0.9750 |
 

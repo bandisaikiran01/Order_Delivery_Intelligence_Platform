@@ -256,11 +256,11 @@ difference over all 2,392 test orders is 2.6e-06).
 | near median | 817 | 0.2699 | 0.1172 | -0.9953 | avg_prep_min -0.963; order_value_inr +0.808; promo_used -0.613 |
 | lowest risk | 412 | 0.0063 | 0.1172 | -5.0619 | order_value_inr -1.700; rider_load -0.899; rating -0.887 |
 
-In plain language (drafts; rewrite them as an operations manager would read them):
+In plain language:
 
-- Test order 2138 (highest risk, predicted risk 95.4%): distance_km, payment_mode_cod, rider_load push the risk up. Taken together, these conditions resemble previous orders that frequently ended in cancellation, which is why the model assigns a very high cancellation risk.
-- Test order 817 (near median, predicted risk 27.0%): order_value_inr push the risk up, while avg_prep_min, promo_used pull it down. The overall result is a moderate cancellation probability, meaning the order should be monitored but is not among the highest-priority cases for intervention.
-- Test order 412 (lowest risk, predicted risk 0.6%): nothing in the top three pushes the risk up, while order_value_inr, rider_load, rating pull it down. As a result, the model considers the chance of cancellation to be very small.
+- Test order 2138 (highest risk, predicted risk 95.4%): This order is considered highly likely to be cancelled because several risk factors occur together. The delivery distance is relatively long, the customer selected cash on delivery, and the assigned rider already has a high workload. Taken together, these conditions resemble previous orders that frequently ended in cancellation, which is why the model assigns a very high cancellation risk.
+- Test order 817 (near median, predicted risk 27.0%): This order shows a mixed risk profile. Its order value increases the estimated cancellation risk, but other characteristics reduce that risk. The overall result is a moderate cancellation probability, meaning the order should be monitored but is not among the highest-priority cases for intervention.
+- Test order 412 (lowest risk, predicted risk 0.6%): This order closely resembles past orders that were completed successfully. The customer rating, rider workload, and order value all contribute to a lower cancellation risk, and no strong risk factors are present. As a result, the model considers the chance of cancellation to be very small.
 
 ## 8. Saved artefacts
 
