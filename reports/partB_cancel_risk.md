@@ -96,3 +96,178 @@ At first glance, the default logistic regression appears strong because it achie
 
 Applying class weights or SMOTE substantially increases recall by encouraging the model to predict more positive cases. However, the PR-AUC changes very little compared with the default model. This is because class balancing mainly changes how the model converts probabilities into class labels at the 0.5 threshold rather than dramatically improving the ranking of risky orders. Since PR-AUC evaluates ranking quality across all thresholds, similar PR-AUC values indicate that the models have learned roughly the same underlying signal. For this reason, threshold selection is treated as a separate business decision and is tuned later using the actual costs of false positives and false negatives.
 
+## 5. Interpretable tree and pruning
+
+Decision tree (Gini criterion) on the leak-free features. The pruned tree's `max_depth` and `min_samples_leaf` were chosen
+by 5-fold CV PR-AUC on the training set (grid below), not on the test set.
+
+| tree | depth | leaves | train PR-AUC | test PR-AUC | train-test gap |
+| --- | --- | --- | --- | --- | --- |
+| unpruned (no depth limit) | 21 | 749 | 1.0000 | 0.0898 | 0.9102 |
+| pruned (max_depth=4, min_samples_leaf=50) | 4 | 14 | 0.2033 | 0.2071 | -0.0038 |
+
+The unpruned tree memorises the training data (train PR-AUC 1.000) and falls to
+0.090 on the test set, a gap of 0.910. Pruning shrinks the gap to -0.004.
+
+The comparison between the two trees shows a classic overfitting problem. The unpruned tree grows to a depth of 21 with 749 leaves and achieves a perfect training PR-AUC of 1.000, indicating that it has effectively memorised the training data. However, its test PR-AUC drops to only 0.090, revealing that the patterns it learned do not generalise to new orders. By limiting the tree to a depth of 4 and requiring at least 50 samples per leaf, the pruned tree is forced to focus on broader and more stable patterns. Although its training performance is lower, its test performance is higher and the train-test gap is almost eliminated, showing much better generalisation.
+
+**Pruning grid (CV on the training set)**
+
+| max_depth | min_samples_leaf | cv_pr_auc_mean | cv_pr_auc_std |
+| --- | --- | --- | --- |
+| 2 | 20 | 0.1260 | 0.0116 |
+| 2 | 50 | 0.1260 | 0.0116 |
+| 2 | 100 | 0.1288 | 0.0156 |
+| 3 | 20 | 0.1520 | 0.0208 |
+| 3 | 50 | 0.1535 | 0.0198 |
+| 3 | 100 | 0.1530 | 0.0230 |
+| 4 | 20 | 0.1719 | 0.0212 |
+| 4 | 50 | 0.1782 | 0.0155 |
+| 4 | 100 | 0.1671 | 0.0215 |
+
+**Root-node Gini impurity by hand:** 1 - (p0^2 + p1^2) with p1 = 0.065426 gives **0.1222916096**; the library's
+root impurity equals it to within 1e-9 (asserted for both trees).
+
+**Rules of the pruned tree** (depth at most 4; numeric feature values are standardised; `weights: [completed, cancelled]` gives the training counts in each leaf):
+
+```
+|--- num__distance_km <= 1.52
+|   |--- cat__payment_mode_cod <= 0.50
+|   |   |--- num__order_value_inr <= 0.02
+|   |   |   |--- num__rider_load <= 0.36
+|   |   |   |   |--- weights: [3617.00, 61.00] class: 0
+|   |   |   |--- num__rider_load >  0.36
+|   |   |   |   |--- weights: [1564.00, 82.00] class: 0
+|   |   |--- num__order_value_inr >  0.02
+|   |   |   |--- num__rider_load <= 1.07
+|   |   |   |   |--- weights: [1423.00, 92.00] class: 0
+|   |   |   |--- num__rider_load >  1.07
+|   |   |   |   |--- weights: [220.00, 44.00] class: 0
+|   |--- cat__payment_mode_cod >  0.50
+|   |   |--- num__rider_load <= 1.78
+|   |   |   |--- num__order_value_inr <= 0.05
+|   |   |   |   |--- weights: [1181.00, 102.00] class: 0
+|   |   |   |--- num__order_value_inr >  0.05
+|   |   |   |   |--- weights: [232.00, 64.00] class: 0
+|   |   |--- num__rider_load >  1.78
+|   |   |   |--- weights: [55.00, 37.00] class: 0
+|--- num__distance_km >  1.52
+|   |--- num__rider_load <= 0.36
+|   |   |--- cat__payment_mode_cod <= 0.50
+|   |   |   |--- num__order_value_inr <= -0.00
+|   |   |   |   |--- weights: [285.00, 22.00] class: 0
+|   |   |   |--- num__order_value_inr >  -0.00
+|   |   |   |   |--- weights: [104.00, 23.00] class: 0
+|   |   |--- cat__payment_mode_cod >  0.50
+|   |   |   |--- weights: [75.00, 24.00] class: 0
+|   |--- num__rider_load >  0.36
+|   |   |--- num__order_value_inr <= -0.16
+|   |   |   |--- num__distance_km <= 2.19
+|   |   |   |   |--- weights: [44.00, 6.00] class: 0
+|   |   |   |--- num__distance_km >  2.19
+|   |   |   |   |--- weights: [39.00, 11.00] class: 0
+|   |   |--- num__order_value_inr >  -0.16
+|   |   |   |--- num__hour_cos <= -1.08
+|   |   |   |   |--- weights: [40.00, 13.00] class: 0
+|   |   |   |--- num__hour_cos >  -1.08
+|   |   |   |   |--- weights: [63.00, 45.00] class: 0
+
+```
+
+Every leaf is labelled class 0 because no leaf reaches a cancellation share above 50 percent: with a base rate near 6.5 percent
+and only moderate signal, a tree's hard class label hides the useful part. Its value is the leaf's cancellation share
+(the weights above), which ranks orders by risk and shows which conditions (long distance, cash on delivery, a busy rider)
+raise it.
+
+The root split is based on distance, which means distance provides the largest reduction in uncertainty about cancellation risk. From an operational perspective, this suggests that travel distance is one of the strongest drivers of cancellations. Longer journeys expose orders to more traffic uncertainty, longer waiting times, and a greater chance that customers change their minds before delivery. The fact that distance appears at the very top of the tree indicates that managing long-distance orders is likely to have a meaningful impact on reducing cancellations.
+
+## 6. Threshold tuning by business cost
+
+Model used: **(e) XGBoost, scale_pos_weight** (best by cross-validated PR-AUC in section 4). Out-of-fold probabilities on the training set
+come from `cross_val_predict` with the same stratified folds, so every training order is scored by a model that never saw it.
+Cost per 1,000 orders = (120 x false negatives + 15 x false positives) / orders x 1,000. The sweep covers thresholds
+0.05 to 0.95 in steps of 0.01 (91 values); the part shown here is every 0.05 plus the chosen value.
+
+| threshold | cost_per_1000 | flagged |
+| --- | --- | --- |
+| 0.05 | 13118.73 | 8949 |
+| 0.10 | 11688.96 | 7821 |
+| 0.15 | 10301.53 | 6783 |
+| 0.20 | 9015.99 | 5792 |
+| 0.25 | 8076.92 | 4932 |
+| 0.30 | 7368.31 | 4210 |
+| 0.35 | 6807.07 | 3573 |
+| 0.40 | 6459.03 | 3108 |
+| 0.45 | 6137.65 | 2651 |
+| 0.50 | 5988.71 | 2205 |
+| 0.55 | 5778.64 | 1819 |
+| 0.60 | 5742.58 | 1490 |
+| 0.65 | 5802.15 | 1150 |
+| 0.70 | 5933.84 | 856 |
+| 0.75 | 6137.65 | 590 |
+| 0.80 | 6466.87 | 386 |
+| 0.85 | 6956.00 | 194 |
+| 0.90 | 7391.83 | 76 |
+| 0.95 | 7791.60 | 7 |
+
+**Chosen threshold: 0.60** (lowest out-of-fold cost, 5742.6 INR per 1,000 orders; ties go to the lowest
+threshold). It is saved in `models/cancel_threshold.json`. If the chosen model was trained with class weights or
+oversampling its probabilities are inflated, so the best threshold can sit well above the naive cost ratio of
+15 / (120 + 15) = 0.11; the sweep finds it empirically.
+
+A probability threshold of 0.5 is only a default classification rule and does not account for business consequences. In this problem, a missed cancellation costs INR 120, whereas an unnecessary confirmation call costs only INR 15. Because false negatives are much more expensive than false positives, the business objective is to identify more risky orders, even if that means flagging some orders that would have completed successfully. The threshold is therefore chosen by minimising expected business cost rather than by maximising accuracy.
+
+**Test set at the fixed threshold** (the threshold was not tuned on these rows):
+
+| rule | threshold | cost per 1,000 orders (INR) | recall | precision | TN | FP | FN | TP |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| chosen threshold | 0.600 | 5543.478 | 0.548 | 0.214 | 1919 | 316 | 71 | 86 |
+| default 0.5 | 0.500 | 5386.706 | 0.682 | 0.189 | 1776 | 459 | 50 | 107 |
+
+The threshold of 0.60 was selected using out-of-fold predictions from the training data before the test set was examined. On the test set, the default threshold of 0.50 happened to achieve a slightly lower cost per 1,000 orders than 0.60. However, the difference is small and could easily be caused by normal sampling variation, especially given that the test set contains only 157 cancelled orders. Importantly, the threshold was pre-selected using the training process and was not changed after viewing the test results. Keeping the original threshold preserves the integrity of the evaluation and avoids tuning decisions on the test data.
+
+For reference on the same test orders: flagging nothing costs 7876.3 INR per 1,000 orders and flagging every order
+costs 14015.5.
+
+At the chosen threshold of 0.60, the model produces an expected cost of approximately INR 5,543 per 1,000 orders, compared with INR 7,876 per 1,000 orders when no orders are flagged. This represents a reduction of roughly INR 2,333 per 1,000 orders, or about 30% lower operational cost. Even though the model is not perfect, it delivers measurable business value by reducing the number of costly missed cancellations.
+
+## 7. Explanation with SHAP
+
+Tree model: **(e) XGBoost, scale_pos_weight** (it is also the best approach).
+SHAP values come from `shap.TreeExplainer`; for XGBoost they are in log-odds units, and the model's raw output is
+`predict(X, output_margin=True)`, not the probability.
+
+**Global importance: five features with the highest mean absolute SHAP value** (test set)
+
+| feature | mean |SHAP| |
+| --- | --- |
+| rider_load | 0.4940 |
+| distance_km | 0.4743 |
+| order_value_inr | 0.4475 |
+| payment_mode_cod | 0.4401 |
+| promo_used | 0.2509 |
+
+**Three test orders.** For each, base value + sum of SHAP values equals the raw margin to within 1e-4 (asserted; the largest
+difference over all 2,392 test orders is 2.6e-06).
+
+| case | test_row | predicted probability | base value (log-odds) | raw margin (log-odds) | top three contributions (log-odds) |
+| --- | --- | --- | --- | --- | --- |
+| highest risk | 2138 | 0.9539 | 0.1172 | 3.0289 | distance_km +0.986; payment_mode_cod +0.713; rider_load +0.501 |
+| near median | 817 | 0.2699 | 0.1172 | -0.9953 | avg_prep_min -0.963; order_value_inr +0.808; promo_used -0.613 |
+| lowest risk | 412 | 0.0063 | 0.1172 | -5.0619 | order_value_inr -1.700; rider_load -0.899; rating -0.887 |
+
+In plain language (drafts; rewrite them as an operations manager would read them):
+
+- Test order 2138 (highest risk, predicted risk 95.4%): distance_km, payment_mode_cod, rider_load push the risk up. Taken together, these conditions resemble previous orders that frequently ended in cancellation, which is why the model assigns a very high cancellation risk.
+- Test order 817 (near median, predicted risk 27.0%): order_value_inr push the risk up, while avg_prep_min, promo_used pull it down. The overall result is a moderate cancellation probability, meaning the order should be monitored but is not among the highest-priority cases for intervention.
+- Test order 412 (lowest risk, predicted risk 0.6%): nothing in the top three pushes the risk up, while order_value_inr, rider_load, rating pull it down. As a result, the model considers the chance of cancellation to be very small.
+
+## 8. Saved artefacts
+
+| File | Content | Size / hash |
+| --- | --- | --- |
+| `models/cancel_pipeline.joblib` | (e) XGBoost, scale_pos_weight: `build_features` (first step, via `FunctionTransformer(..., kw_args=...)`), preprocessing and model, fitted on the whole training set | 0.07 MB; SHA-256 `e4bdbdd5ad107b6d4a9fe40c73616d07d9fb811383dd62e40065e5e15fae2fa8` |
+| `models/cancel_threshold.json` | threshold 0.60, chosen on training out-of-fold predictions | small |
+
+The pipeline loads and gives the same probabilities as the in-memory one (checked on five test rows). As with the ETA
+model, never load a model file from an untrusted source.
