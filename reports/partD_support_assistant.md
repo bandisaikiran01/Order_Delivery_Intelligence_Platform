@@ -1,5 +1,73 @@
 # Part D: Support assistant: triage, retrieval-augmented answers, guardrails and evaluation
 
+<!-- BEGIN task1 -->
+## 1. Prompt-engineered ticket triage
+
+**Backend:** `Qwen/Qwen2.5-0.5B-Instruct`, greedy decoding (`do_sample=False`), CPU.
+
+**Prompts.** `prompts/triage_zero_shot.txt` and `prompts/triage_few_shot.txt` each contain a role, the task, the six allowed labels
+(refund, wrong_item, delivery_delay, payment_failure, food_quality, account), constraints (exactly one label) and the output format (JSON with one key, `category`); the few-shot prompt adds six worked examples,
+one per category. The example texts are **absent from the evaluation sample by text** (asserted in `scripts/partD_triage_eval.py`, which compares the strings, not the ticket ids).
+`classify_ticket(text, prompt)` in `app/triage.py` runs the model with greedy decoding, parses the JSON, validates the label against the six, and counts any unparsable or invalid output as an error.
+
+**Evaluation set:** exactly the 100 tickets from `tickets.sample(100, random_state=42)` (78 distinct texts), the same for both prompts.
+
+| Prompt | Accuracy | Invalid-output rate | Invalid outputs | Run time (s) |
+| --- | ---: | ---: | ---: | ---: |
+| zero-shot | 0.71 | 0.00 | 0 | 528 |
+| few-shot | 0.80 | 0.00 | 0 | 791 |
+
+Invalid outputs count as wrong in accuracy and recall.
+
+**Zero-shot: per-class precision and recall**
+
+| category | tickets | precision | recall |
+| --- | --- | --- | --- |
+| refund | 13 | 1.00 | 0.92 |
+| wrong_item | 18 | 0.43 | 1.00 |
+| delivery_delay | 18 | 1.00 | 0.83 |
+| payment_failure | 23 | 0.81 | 0.91 |
+| food_quality | 15 | 0.00 | 0.00 |
+| account | 13 | 1.00 | 0.38 |
+
+**Few-shot: per-class precision and recall**
+
+| category | tickets | precision | recall |
+| --- | --- | --- | --- |
+| refund | 13 | 1.00 | 0.77 |
+| wrong_item | 18 | 0.53 | 1.00 |
+| delivery_delay | 18 | 1.00 | 0.83 |
+| payment_failure | 23 | 0.85 | 1.00 |
+| food_quality | 15 | 1.00 | 0.20 |
+| account | 13 | 1.00 | 0.85 |
+
+**Zero-shot confusion matrix** (rows = true category, columns = predicted; invalid outputs are not in the 6 x 6 matrix)
+
+|  | pred refund | pred wrong_item | pred delivery_delay | pred payment_failure | pred food_quality | pred account |
+| --- | --- | --- | --- | --- | --- | --- |
+| true refund | 12 | 1 | 0 | 0 | 0 | 0 |
+| true wrong_item | 0 | 18 | 0 | 0 | 0 | 0 |
+| true delivery_delay | 0 | 3 | 15 | 0 | 0 | 0 |
+| true payment_failure | 0 | 2 | 0 | 21 | 0 | 0 |
+| true food_quality | 0 | 15 | 0 | 0 | 0 | 0 |
+| true account | 0 | 3 | 0 | 5 | 0 | 5 |
+
+**Few-shot confusion matrix**
+
+|  | pred refund | pred wrong_item | pred delivery_delay | pred payment_failure | pred food_quality | pred account |
+| --- | --- | --- | --- | --- | --- | --- |
+| true refund | 10 | 0 | 0 | 3 | 0 | 0 |
+| true wrong_item | 0 | 18 | 0 | 0 | 0 | 0 |
+| true delivery_delay | 0 | 3 | 15 | 0 | 0 | 0 |
+| true payment_failure | 0 | 0 | 0 | 23 | 0 | 0 |
+| true food_quality | 0 | 12 | 0 | 0 | 3 | 0 |
+| true account | 0 | 1 | 0 | 1 | 0 | 11 |
+
+**What the few-shot examples changed**:
+
+Adding six few-shot examples increased overall accuracy from 0.71 to 0.80 while maintaining an invalid-output rate of 0%, showing that the examples helped the model follow the labeling task more consistently without introducing formatting errors. The largest improvement was for the account category, whose recall increased from 0.38 to 0.85. This suggests that the examples clarified patterns that the model previously confused with payment-related or wrong-item complaints. Performance was not uniformly better, however: refund recall fell from 0.92 to 0.77, indicating that the examples shifted some decision boundaries and caused a small trade-off between categories. A limitation is that, although the six examples were not exact duplicates of evaluation tickets, they were derived from the same small pool of underlying complaint templates. Because the dataset contains only 30 base complaint patterns, some of the improvement may reflect familiarity with similar wording rather than a true improvement in generalisation to completely new customer requests.
+<!-- END task1 -->
+
 <!-- BEGIN task2 -->
 ## 2. Retrieval index
 
@@ -88,10 +156,21 @@ Four retrievers over the 16 golden questions, each returning its top 10 and each
 
 Best retriever by MRR: **hybrid + cross-encoder**. This retriever is used by the assistant in task 4.
 
-**Failure analyses** (drafts generated from the data; rewrite them in your own words):
+**Failure analyses**:
 
-- **Q5** "The delivery partner is not picking up calls" (expected `ZPOL-DL-02`: "If the rider cannot be reached for 10 minutes, support re-assigns the order to a new rider and informs the customer."). Ranks: dense (all-MiniLM-L6-v2): 5, BM25 (keyword): miss, hybrid (RRF, k=60): 10, hybrid + cross-encoder: 6. Cause: **missing exact term / vocabulary mismatch**: the question shares no content word with the document. Outcome: **no retriever places it in the top 3** (a valid finding; a query rewrite or an alias list mapping everyday wording to the policy's terms would be the fix).
-- **Q1** "I never received the paneer roll I paid for, can I get compensated?" (expected `ZPOL-RF-01`: "Refunds for wrong or missing items are approved within 24 hours of delivery when the issue is reported in the app."). Ranks: dense (all-MiniLM-L6-v2): 2, BM25 (keyword): 8, hybrid (RRF, k=60): 3, hybrid + cross-encoder: 7. Cause: **missing exact term / vocabulary mismatch**: the question shares no content word with the document. Outcome: fixed by dense (all-MiniLM-L6-v2), hybrid (RRF, k=60).
-- **Q10** "The dal was spoiled, until when can I complain?" (expected `ZPOL-QL-01`: "Food quality complaints must be raised within 2 hours of delivery with a written description of the problem."). Ranks: dense (all-MiniLM-L6-v2): 1, BM25 (keyword): miss, hybrid (RRF, k=60): 7, hybrid + cross-encoder: 1. Cause: **missing exact term / vocabulary mismatch**: the question shares no content word with the document. Outcome: fixed by dense (all-MiniLM-L6-v2), hybrid + cross-encoder.
-- **Q4** "My food came 40 minutes later than promised, do I get anything?" (expected `ZPOL-DL-01`: "If delivery exceeds the promised arrival time by more than 30 minutes, a delay credit of INR 75 is added to the wallet."). Ranks: dense (all-MiniLM-L6-v2): 6, BM25 (keyword): 1, hybrid (RRF, k=60): 3, hybrid + cross-encoder: 1. Cause: the question shares only ['minutes', 'promised', 'than'] with the document, so keyword evidence is thin. Outcome: fixed by BM25 (keyword), hybrid (RRF, k=60), hybrid + cross-encoder.
+- **Q5** "The delivery partner is not picking up calls" (expected `ZPOL-DL-02`: "If the rider cannot be reached for 10 minutes, support re-assigns the order to a new rider and informs the customer."). Ranks: dense (all-MiniLM-L6-v2): 5, BM25 (keyword): miss, hybrid (RRF, k=60): 10, hybrid + cross-encoder: 6. 
+
+**Cause:** This failure is primarily a **vocabulary mismatch** problem. The user describes the issue in everyday language ("not picking up calls"), while the policy uses operational terms such as "rider cannot be reached" and "re-assigns the order." Because there is little direct term overlap, BM25 cannot establish a strong lexical match, and the semantic retrievers only partially bridge the wording gap. **None of the four retrieval methods place the correct policy in the top three results**, making this the one failure that remains unresolved across all approaches. A likely solution would be a query-rewriting step or an alias dictionary that maps common customer language to the terminology used in policy documents.
+
+- **Q1** "I never received the paneer roll I paid for, can I get compensated?" (expected `ZPOL-RF-01`: "Refunds for wrong or missing items are approved within 24 hours of delivery when the issue is reported in the app."). Ranks: dense (all-MiniLM-L6-v2): 2, BM25 (keyword): 8, hybrid (RRF, k=60): 3, hybrid + cross-encoder: 7.
+
+**Cause:** This is a **vocabulary mismatch** rather than a missing policy term. The customer uses natural language such as "never received" and "compensated," whereas the policy is written using terms like "missing items" and "refunds." BM25 relies heavily on exact word overlap and therefore ranks the correct document poorly. Dense retrieval succeeds because it captures the underlying meaning of the request even when the wording differs. **Both the dense retriever and the hybrid RRF retriever recover the correct policy within the top three results**, showing the advantage of semantic matching for customer-facing queries.
+
+- **Q10** "The dal was spoiled, until when can I complain?" (expected `ZPOL-QL-01`: "Food quality complaints must be raised within 2 hours of delivery with a written description of the problem."). Ranks: dense (all-MiniLM-L6-v2): 1, BM25 (keyword): miss, hybrid (RRF, k=60): 7, hybrid + cross-encoder: 1.
+
+**Cause:** This is also a **vocabulary mismatch** problem. The policy refers to "food quality complaints" and a reporting window, while the customer asks whether "spoiled" food can still be reported. BM25 misses the document because key policy terms do not appear in the query. Semantic retrieval is much more effective because it recognizes that "spoiled food" and "food quality complaint" describe the same issue. **The dense retriever and the reranked hybrid approach both place the correct policy at rank 1**, demonstrating that semantic similarity is more important than exact word overlap in this case.
+
+- **Q4** "My food came 40 minutes later than promised, do I get anything?" (expected `ZPOL-DL-01`: "If delivery exceeds the promised arrival time by more than 30 minutes, a delay credit of INR 75 is added to the wallet."). Ranks: dense (all-MiniLM-L6-v2): 6, BM25 (keyword): 1, hybrid (RRF, k=60): 3, hybrid + cross-encoder: 1.
+
+**Cause:** This failure is best described as a **missing exact policy term** problem. The customer never mentions the policy concepts "delay credit" or "wallet credit," but does include important clues such as "40 minutes" and "later than promised." **Those overlapping terms provide enough lexical evidence for BM25 to retrieve the correct policy at rank 1. The hybrid and reranked approaches also succeed because they combine this keyword evidence with semantic information**. Unlike Q1 and Q10, the issue is not that the meaning is expressed differently; rather, the customer omits the specific compensation terminology used by the policy document.
 <!-- END task3 -->
