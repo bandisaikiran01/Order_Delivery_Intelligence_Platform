@@ -67,7 +67,14 @@ class StubLLM:
     def generate(self, prompt, task="generic", max_new_tokens=32):
         if task == "triage":
             return self._triage(prompt)
+        if task == "answer":
+            return self._answer(prompt)
         raise NotImplementedError(f"stub task '{task}' is added in a later step")
+
+    def _answer(self, prompt):
+        """The top retrieved policy text, verbatim (the first line of the context block)."""
+        context = prompt.split("CONTEXT:", 1)[1].split("QUESTION:", 1)[0].strip()
+        return context.splitlines()[0] if context else "I do not know."
 
     def _triage(self, prompt):
         ticket = prompt.rsplit("Ticket:", 1)[1].split("\nAnswer:")[0].strip().lower()

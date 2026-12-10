@@ -1,0 +1,12 @@
+{
+  "similarity_threshold": 0.3,
+  "rule": "highest combined correct-behaviour rate over 16 golden + 8 out-of-scope questions; ties -> lower threshold",
+  "swept": [
+    0.25,
+    0.3,
+    0.35,
+    0.4,
+    0.45,
+    0.5
+  ]
+}
