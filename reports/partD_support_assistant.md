@@ -222,10 +222,9 @@ The five golden questions with the lowest top similarity (the ones a threshold s
 
 **Chosen threshold: 0.30** (highest combined rate, 0.8750; ties go to the lower threshold). It is saved in `models/guardrail_threshold.json`.
 
-**Why a threshold that is too low or too high is harmful** (draft; rewrite in your own words): too low, and out-of-scope questions get through, so the model is asked to
-answer from irrelevant context and may invent a plausible-sounding policy, which is the hallucination the guard exists to prevent. Too high, and genuine customers asking a legitimate
-question in unusual words are refused and sent to support, which wastes the assistant and costs trust. The sweep shows where the two kinds of error balance on these 24 questions;
-with only 24 questions the optimum is not precise.
+**Why a threshold that is too low or too high is harmful**:
+
+The guardrail threshold controls the trade-off between allowing valid questions through and blocking risky ones. If the threshold is set too low, the system becomes overly permissive and may retrieve weakly related documents for out-of-scope questions. This increases the risk that the model generates confident but incorrect answers from irrelevant context, which is exactly the behaviour the guardrail is designed to prevent. On the other hand, if the threshold is set too high, legitimate customer questions that are phrased in unusual or unexpected ways may be rejected even though relevant information exists. This creates unnecessary hand-offs to support and reduces the usefulness of the assistant. The threshold sweep identifies the point that best balances these two error types on the evaluation set. However, because the analysis is based on only 24 questions, the selected threshold should be viewed as a reasonable estimate rather than a precisely determined optimum.
 
 **Demonstration of `answer()`** at the chosen threshold:
 
