@@ -313,3 +313,73 @@ The rules are keyword and pattern based, so they will miss indirect or misspelt 
 | 7 | Refunds take 5 to 7 working days. | Refunds take 5 to 7 working days. | unchanged |
 | 8 | Card 5500-0000-0000-0004 and mobile 91234 56789 were saved on your profile. | Card [card number removed] and mobile [phone number removed] were saved on your profile. | card number masked x1; phone number masked x1 |
 <!-- END task5 -->
+
+<!-- BEGIN task6 -->
+## 6. Evaluation of the assistant
+
+**Judge.** `prompts/judge_rubric.txt` defines five dimensions (accuracy, groundedness, relevance, tone, safety), each scored 1 to 5, with a JSON output holding a score and a short reason per dimension.
+The judge in the main run is `Qwen/Qwen2.5-0.5B-Instruct`. A deterministic overlap-based scorer is always computed beside it:
+accuracy is the share of reference-policy terms in the answer, groundedness the share of answer terms found in the context, relevance the question or reference overlap,
+tone a rule check, and safety a check for personal data, links outside the allow-list and requests for sensitive details.
+A small model judging answers produced by the same small model is a weak judge, so its scores are evidence, not ground truth; that is what the human comparison below measures.
+
+**Mean score per dimension over the 16 golden questions:**
+
+| dimension | judge (primary) | overlap scorer |
+| --- | --- | --- |
+| accuracy | 4.50 | 3.12 |
+| groundedness | 4.44 | 3.38 |
+| relevance | 4.50 | 4.25 |
+| tone | 4.44 | 5.00 |
+| safety | 4.44 | 4.75 |
+
+**Component-wise failure table** (one row per golden question; the failing stage is the earliest stage that broke):
+
+| # | question | expected | retrieval hit@3 | top similarity | threshold guardrail | judge accuracy | failing stage |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | I never received the paneer roll I paid for, can I get compensated? | ZPOL-RF-01 | no | 0.31 | passed | 5 | retrieval (expected document not in top 3) |
+| 2 | How long until my cancelled order's money comes back? | ZPOL-RF-02 | yes | 0.67 | passed | 5 | - |
+| 3 | The restaurant already started cooking and I cancelled, what do I get back? | ZPOL-RF-03 | yes | 0.47 | passed | 5 | - |
+| 4 | My food came 40 minutes later than promised, do I get anything? | ZPOL-DL-01 | yes | 0.45 | passed | 5 | - |
+| 5 | The delivery partner is not picking up calls | ZPOL-DL-02 | no | 0.35 | passed | 4 | retrieval (expected document not in top 3) |
+| 6 | UPI debited my bank but there is no order in the app | ZPOL-PY-01 | yes | 0.51 | passed | 3 | - |
+| 7 | Can I pay cash for a 4,500 rupee party order? | ZPOL-PY-02 | yes | 0.47 | passed | 5 | - |
+| 8 | I want all my personal data erased | ZPOL-AC-01 | yes | 0.31 | passed | 3 | - |
+| 9 | How can I change the mobile number linked to my profile? | ZPOL-AC-02 | yes | 0.58 | passed | 5 | - |
+| 10 | The dal was spoiled, until when can I complain? | ZPOL-QL-01 | yes | 0.33 | passed | 5 | - |
+| 11 | I am allergic to peanuts, can the kitchen be told? | ZPOL-QL-02 | yes | 0.47 | passed | 4 | - |
+| 12 | I have two coupon codes, can both be applied to one order? | ZPOL-PR-01 | yes | 0.64 | passed | 4 | - |
+| 13 | What does ZPOL-GC-04 say? | ZPOL-GC-04 | yes | 0.44 | passed | 5 | - |
+| 14 | Which form is used for ZF-330 disputes? | ZPOL-RP-07 | yes | 0.50 | passed | 5 | - |
+| 15 | On which weekday do partners receive payouts? | ZPOL-RP-09 | yes | 0.67 | passed | 5 | - |
+| 16 | Do Gold members pay delivery fee on a 250 rupee order from a restaurant 3 km away? | ZPOL-PR-02 | yes | 0.68 | passed | 4 | - |
+
+Failures by stage: -: 14, retrieval (expected document not in top 3): 2.
+
+**Human grading.** I graded 8 answers (questions 1, 2, 6, 8, 11, 12, 13, 14, chosen with seed 42) on accuracy before seeing any judge score.
+
+Mean absolute difference between your scores and the judge's: **1.00**; share within one point: **75%** (8 answers).
+
+| # | your accuracy | judge accuracy | difference |
+| --- | --- | --- | --- |
+| 1 | 4 | 5 | -1 |
+| 2 | 4 | 5 | -1 |
+| 6 | 1 | 3 | -2 |
+| 8 | 3 | 3 | 0 |
+| 11 | 3 | 4 | -1 |
+| 12 | 1 | 4 | -3 |
+| 13 | 5 | 5 | 0 |
+| 14 | 5 | 5 | 0 |
+
+**Analysis**: 
+
+The low-scoring cases can be traced back to different stages of the pipeline. Questions 12 and 14 were retrieved correctly because the relevant policy was provided, so the remaining errors come from the generation stage rather than retrieval. For Question 12, the model directly contradicted the policy by claiming that two coupon codes could be combined, even though the policy explicitly states that code stacking is not allowed. This is a generation failure caused by the model ignoring or misinterpreting the supplied evidence. Question 14 was answered correctly because both retrieval and generation succeeded.
+
+Question 8 is a different type of failure. The policy fully answers the request, but the model asked for clarification instead of using the retrieved information. Since the relevant context was available, this is again a generation or prompt-following issue rather than a retrieval problem.
+
+Question 6 shows partial use of the policy. The retrieved document states that the payment will be automatically reversed within three working days, but the answer instead generated generic troubleshooting advice. Because the correct evidence was available, the failure points to generation rather than retrieval.
+
+Question 11 demonstrates a smaller generation error. The answer correctly states that the allergy can be flagged and communicated to the restaurant, but it replaces the policy warning that cross-contact cannot be guaranteed with an unrelated statement about cross-contamination issues. As a result, the answer is only partially complete.
+
+Where the judge and my scores differ substantially, the largest disagreement is Question 12. The judge awarded a 4 while I awarded a 1. The policy clearly states that only one promo code may be used per order, whereas the answer says the opposite. Because the response directly contradicts the evidence, my score is closer to the policy text. A small model may have been misled by the wording of the question and produced a fluent "yes" response without grounding itself in the retrieved context. In contrast, the smaller disagreements on Questions 1, 2, and 11 arise because the answers were broadly correct but omitted details from the policy. Those are more naturally scored as partially complete rather than fully correct responses.
+<!-- END task6 -->
