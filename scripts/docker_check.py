@@ -72,6 +72,16 @@ try:
     out.append(urllib.request.urlopen("http://127.0.0.1:8000/info", timeout=10).read().decode()[:400] + "\n")
 except Exception as e:
     out.append(f"/info failed: {e}\n")
+import json
+sample = {"restaurant_id": 15, "order_ts": "2026-01-22T18:56:00", "city": "Hyderabad", "items": 3, "order_value_inr": 566.0, "distance_km": 3.63,
+          "rider_load": 1.0, "weather": "rain", "payment_mode": "card", "promo_used": 0}
+for path in ["/predict/eta", "/predict/cancel-risk"]:
+    try:
+        req = urllib.request.Request("http://127.0.0.1:8000" + path, data=json.dumps(sample).encode(), headers={"Content-Type": "application/json"})
+        out.append(f"$ curl -X POST http://127.0.0.1:8000{path} (sample order)")
+        out.append(urllib.request.urlopen(req, timeout=20).read().decode() + "\n")
+    except Exception as e:
+        out.append(f"{path} failed: {e}\n")
 run(["docker", "logs", "--tail", "8", NAME])
 run(["docker", "images", IMAGE, "--format", "image {{.Repository}} size {{.Size}}"])
 subprocess.run(["docker", "rm", "-f", NAME], capture_output=True)

@@ -1,5 +1,5 @@
 # Zomato Order Intelligence API. Build from the repository root:  docker build -t zomato-api .
-# Match the Python minor version to the one in requirements.txt's header (the models were pickled with it).
+# Match the Python minor version to the one in the requirements header (the models were pickled with it).
 ARG PYTHON_VERSION=3.12
 FROM python:${PYTHON_VERSION}-slim
 
@@ -10,9 +10,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Dependencies first: this layer is cached until requirements.txt changes.
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+# Dependencies first: this layer is cached until the requirements file changes. The image installs the pinned runtime subset
+# (requirements-api.txt, made by scripts/make_requirements.py from the same pins as requirements.txt); the full list adds
+# torch and the retrieval stack, which would make the image over 10 GB.
+COPY requirements-api.txt .
+RUN pip install -r requirements-api.txt
 
 # Code, saved models and the data files the service reads (data/restaurants.csv is used by build_features).
 COPY . .

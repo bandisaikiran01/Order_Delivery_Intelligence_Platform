@@ -42,56 +42,63 @@ ALL API CHECKS PASSED
 
 ```text
 $ docker build --progress=plain -t zomato-api .
-... (465 earlier lines omitted)
-#9 2490.4
-#9 2490.4 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
-#9 2490.4 [notice] To update, run: pip install --upgrade pip
-#9 DONE 2496.4s
+... (161 earlier lines omitted)
+#9 663.5
+#9 663.5 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#9 663.5 [notice] To update, run: pip install --upgrade pip
+#9 DONE 664.4s
 
 #10 [5/6] COPY . .
-#10 DONE 4.7s
+#10 DONE 0.2s
 
 #11 [6/6] RUN useradd --create-home appuser && mkdir -p /app/logs && chown -R appuser /app/logs
-#11 DONE 1.5s
+#11 DONE 0.4s
 
 #12 exporting to image
 #12 exporting layers
-#12 exporting layers 389.5s done
-#12 exporting manifest sha256:82ab6d81226e1167e9b83536d0230c5e471b85fd98c25bfedb4ac53ee70ef5f6 0.0s done
-#12 exporting config sha256:9209e9066608aa6d22a63b8e3ac6680dc4be587633f7ccf6e79c4a8906716d54 0.0s done
-#12 exporting attestation manifest sha256:31e6ed69bcd421f85533bd68ed2ebdbc6d9c9d812a5e445aabad86d341a2fa08
-#12 exporting attestation manifest sha256:31e6ed69bcd421f85533bd68ed2ebdbc6d9c9d812a5e445aabad86d341a2fa08 0.0s done
-#12 exporting manifest list sha256:4e5015914585c6c11a0d58b054ef9d7ed526b65a58068bf76b4a730010cf5618 0.0s done
-#12 naming to docker.io/library/zomato-api:latest 0.1s done
+#12 exporting layers 22.2s done
+#12 exporting manifest sha256:346f5781cffd03d9fb75df2afaed22e8fb329c8e58e2e548cabf8280586654b7 0.0s done
+#12 exporting config sha256:4baf807046a8f07060bb144eac7ac67bb4226cfcbf8d8a4f43a4c983e15d54f5 0.0s done
+#12 exporting attestation manifest sha256:827dec8797717104af802eaa63f9aa01166b2c77dda68dd1c19ef039e995120f 0.0s done
+#12 exporting manifest list sha256:c876b0908e29547b3ff39bb139aeea4bd8bc80659c60eb75f6e5a604d05ffdc0
+#12 exporting manifest list sha256:c876b0908e29547b3ff39bb139aeea4bd8bc80659c60eb75f6e5a604d05ffdc0 0.0s done
+#12 naming to docker.io/library/zomato-api:latest done
 #12 unpacking to docker.io/library/zomato-api:latest
-#12 unpacking to docker.io/library/zomato-api:latest 144.4s done
-#12 DONE 534.5s
+#12 unpacking to docker.io/library/zomato-api:latest 8.2s done
+#12 DONE 30.7s
 
-View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/nffc99d8zx0dig8ldj7gnmhij
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/5j0rjgn98o974gukjv5mg1mjh
 [exit status 0]
 
 $ docker run -d --name zomato-api-check -p 8000:8000 zomato-api
-c03f458ff90ef17374a3afb0ae66a36bf9519098e503ea12e6d8d6f253128648
+c6b1c31766a94025785b9e88f092190cb77b5f79293e8bb70a2899e2c6eb4f92
 [exit status 0]
 
-/health did not answer within 120 seconds.
+$ curl http://127.0.0.1:8000/health
+{"status":"ok"}
 
 $ curl http://127.0.0.1:8000/info   (first 400 characters)
-/info failed: <urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>
+{"models":{"eta":"Lasso","cancel_risk":"XGBClassifier","cancel_risk_selected":"(e) XGBoost, scale_pos_weight"},"versions":{"eta":"eta-db8e2ff5","cancel_risk":"cancel-e4bdbdd5"},"cancel_risk_threshold":0.6,"input_columns":["restaurant_id","order_ts","city","items","order_value_inr","distance_km","rider_load","weather","payment_mode","promo_used"],"numeric_features":["distance_km","rider_load","item
+
+$ curl -X POST http://127.0.0.1:8000/predict/eta (sample order)
+{"eta_minutes":53.881834047047654,"model_version":"eta-db8e2ff5"}
+
+$ curl -X POST http://127.0.0.1:8000/predict/cancel-risk (sample order)
+{"cancel_probability":0.18297219276428223,"flag":0,"threshold":0.6,"model_version":"cancel-e4bdbdd5"}
 
 $ docker logs --tail 8 zomato-api-check
-  File "<frozen importlib._bootstrap>", line 1360, in _find_and_load
-  File "<frozen importlib._bootstrap>", line 1331, in _find_and_load_unlocked
-  File "<frozen importlib._bootstrap>", line 935, in _load_unlocked
-  File "<frozen importlib._bootstrap_external>", line 999, in exec_module
-  File "<frozen importlib._bootstrap>", line 488, in _call_with_frames_removed
-  File "/app/app/main.py", line 17, in <module>
-    from fastapi import FastAPI, Request
-ModuleNotFoundError: No module named 'fastapi'
+[retrieval] sentence-embedding model unavailable (ModuleNotFoundError); using the TF-IDF stand-in.
+[retrieval] cross-encoder unavailable (ModuleNotFoundError); re-ranked row will equal the hybrid row.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+INFO:     172.17.0.1:46468 - "GET /health HTTP/1.1" 200 OK
+INFO:     172.17.0.1:46478 - "GET /info HTTP/1.1" 200 OK
+INFO:     172.17.0.1:46482 - "POST /predict/eta HTTP/1.1" 200 OK
+INFO:     172.17.0.1:46488 - "POST /predict/cancel-risk HTTP/1.1" 200 OK
 [exit status 0]
 
 $ docker images zomato-api --format image {{.Repository}} size {{.Size}}
-image zomato-api size 10.2GB
+image zomato-api size 1.24GB
 [exit status 0]
 
 Note: the Chroma store is gitignored and not part of the image, so inside the container /support/ask returns the refusal string with refused=true (the assistant reports itself unavailable in /info); /health, /predict/eta and /predict/cancel-risk work.
