@@ -31,6 +31,7 @@ row  order_id  API eta        offline eta    |diff|     API p(cancel)  offline p
 4    104708   37.321759403   37.321759403   0.0e+00    0.013081172    0.013081172    0.0e+00
 5    101619   58.080673330   58.080673330   0.0e+00    0.901239634    0.901239634    0.0e+00
 API and offline predictions agree to within 1e-9 for all 5 rows.
+GET  /metrics            -> total_predictions=13 total_errors=13 p99_ms=13373.981
 injection attempt refused: refused=True answer="I can't help with that request." input_guard.flagged=True
 
 ALL API CHECKS PASSED
@@ -162,3 +163,53 @@ RELEASE GATES: FAILED -> data-quality gate
 
 The 5 percent minority-share threshold is configurable (`--min-minority`) because the gate is meant to catch a broken or constant label column, not genuine rarity, so a naturally rare event such as fraud at 0.5 percent is handled by lowering the threshold on purpose rather than failing every release.
 <!-- END gates -->
+
+<!-- BEGIN monitoring -->
+### Monitoring: counters, gauge, latency and log lines (`mlops/simulate_traffic.py`)
+
+Command: `PYTHONPATH=. python mlops/simulate_traffic.py`
+
+```text
+Monitoring metrics after 200 simulated requests (100 ETA + 100 cancel-risk; 10 warm-up requests excluded):
+  counter  total_predictions = 200   total_errors = 0
+  counter  after 3 deliberately invalid requests: total_predictions = 200   total_errors = 3  {'/predict/eta': 3}
+  gauge    share of the last 100 cancel-risk predictions flagged = 0.20
+  (gauge cross-checked against the flags in the last 100 cancel-risk log lines)
+
+Latency (milliseconds), 200 counted requests:
+
+| measured | requests | mean | P50 | P95 | P99 |
+| --- | --- | --- | --- | --- | --- |
+| server handler, all 200 | 200 | 11.74 | 10.95 | 15.44 | 22.16 |
+| server handler, /predict/eta | 100 | 11.14 | 10.72 | 14.54 | 19.84 |
+| server handler, /predict/cancel-risk | 100 | 12.34 | 11.37 | 15.45 | 22.47 |
+| client round trip (TestClient), all 200 | 200 | 15.07 | 14.23 | 19.04 | 33.01 |
+
+The P99 matters more than the average because the average hides the slow tail: 1 request in 100 that is several times slower than typical is still a customer waiting too long, and the tail is what triggers time-outs and breaks latency promises.
+
+Log privacy checks passed: every line has exactly the fields ['timestamp', 'model_version', 'endpoint', 'prediction', 'confidence', 'latency_ms']; no request field name, e-mail, ten-digit or sixteen-digit number appears in the file.
+
+20 sample lines from logs/predictions.jsonl (every 10th line; ETA and cancel-risk requests alternate):
+
+{"timestamp": "2026-12-16T15:53:54.448+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 50.0867, "confidence": null, "latency_ms": 9.855}
+{"timestamp": "2026-12-16T15:53:54.582+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 50.8919, "confidence": null, "latency_ms": 9.139}
+{"timestamp": "2026-12-16T15:53:54.727+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 60.0879, "confidence": null, "latency_ms": 11.3}
+{"timestamp": "2026-12-16T15:53:54.876+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 53.1795, "confidence": null, "latency_ms": 10.564}
+{"timestamp": "2026-12-16T15:53:55.014+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 87.0284, "confidence": null, "latency_ms": 10.393}
+{"timestamp": "2026-12-16T15:53:55.156+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 31.8878, "confidence": null, "latency_ms": 11.63}
+{"timestamp": "2026-12-16T15:53:55.300+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 43.8461, "confidence": null, "latency_ms": 12.955}
+{"timestamp": "2026-12-16T15:53:55.440+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 64.222, "confidence": null, "latency_ms": 10.18}
+{"timestamp": "2026-12-16T15:53:55.581+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 44.6663, "confidence": null, "latency_ms": 11.325}
+{"timestamp": "2026-12-16T15:53:55.728+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 50.1829, "confidence": null, "latency_ms": 10.825}
+{"timestamp": "2026-12-16T15:53:55.995+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 47.8165, "confidence": null, "latency_ms": 12.367}
+{"timestamp": "2026-12-16T15:53:56.151+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 78.442, "confidence": null, "latency_ms": 11.469}
+{"timestamp": "2026-12-16T15:53:56.330+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 59.7125, "confidence": null, "latency_ms": 11.536}
+{"timestamp": "2026-12-16T15:53:56.479+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 64.4846, "confidence": null, "latency_ms": 10.879}
+{"timestamp": "2026-12-16T15:53:56.615+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 53.8101, "confidence": null, "latency_ms": 10.718}
+{"timestamp": "2026-12-16T15:53:56.753+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 27.8539, "confidence": null, "latency_ms": 10.882}
+{"timestamp": "2026-12-16T15:53:56.889+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 65.1858, "confidence": null, "latency_ms": 9.791}
+{"timestamp": "2026-12-16T15:53:57.032+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 64.6482, "confidence": null, "latency_ms": 11.142}
+{"timestamp": "2026-12-16T15:53:57.166+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 53.2301, "confidence": null, "latency_ms": 10.17}
+{"timestamp": "2026-12-16T15:53:57.333+00:00", "model_version": "eta-db8e2ff5", "endpoint": "/predict/eta", "prediction": 50.797, "confidence": null, "latency_ms": 10.08}
+```
+<!-- END monitoring -->
