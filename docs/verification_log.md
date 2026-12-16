@@ -104,3 +104,61 @@ image zomato-api size 1.24GB
 Note: the Chroma store is gitignored and not part of the image, so inside the container /support/ask returns the refusal string with refused=true (the assistant reports itself unavailable in /info); /health, /predict/eta and /predict/cancel-risk work.
 ```
 <!-- END docker -->
+
+<!-- BEGIN gates -->
+### Release gates (`mlops/pipeline_gates.py`, run through `mlops/gates_demo.py`)
+
+**Passing run** (real data):
+
+```text
+$ python mlops/pipeline_gates.py
+train: data/train.csv (9568 rows); test: data/test.csv (2392 rows); minority threshold 5%
+
+[PASS] data-quality gate
+   PASS: no missing values after the pipeline's imputation (0 missing in 9568 x 35 matrix)
+   PASS: exact expected feature count (18 features built (expected 18), 35 model columns (expected 35))
+   PASS: cancelled target is binary (only 0 and 1, both present) (values [0, 1], 0 missing)
+   PASS: no constant feature (all 18 features vary)
+   PASS: minority-class share at least 5% (share 6.54%)
+
+[PASS] model gate
+   PASS: ETA test RMSE at least 30% below baseline (RMSE 5.581 vs baseline 14.750, reduction 62.2%)
+   PASS: cancel-risk PR-AUC at least 2 x the positive rate (PR-AUC 0.323 vs 0.131 (positive rate 0.066))
+   PASS: predicted probabilities contain no NaN (0 NaN in 2392)
+
+[PASS] output gate
+   PASS: cancel-risk labels are only 0 or 1 (threshold 0.6, labels [0, 1], 402 flagged of 2392)
+   PASS: ETA predictions are all positive (min 21.90, max 136.98, 0 invalid of 2392)
+
+RELEASE GATES: ALL PASSED
+[exit status 0]
+```
+
+**Deliberately failing run** (training data copy with a constant feature column; the script exits with a non-zero status and names the reason):
+
+```text
+$ python mlops/pipeline_gates.py --train <copy of data/train.csv with distance_km set to 2.5 in every row>
+train: C:\Users\SAIKIR~1\AppData\Local\Temp\tmp0yw_aqjf\train_constant_distance.csv (9568 rows); test: data/test.csv (2392 rows); minority threshold 5%
+
+[FAIL] data-quality gate
+   PASS: no missing values after the pipeline's imputation (0 missing in 9568 x 35 matrix)
+   PASS: exact expected feature count (18 features built (expected 18), 35 model columns (expected 35))
+   PASS: cancelled target is binary (only 0 and 1, both present) (values [0, 1], 0 missing)
+   FAIL: no constant feature (constant: distance_km, dist_band)
+   PASS: minority-class share at least 5% (share 6.54%)
+
+[PASS] model gate
+   PASS: ETA test RMSE at least 30% below baseline (RMSE 5.581 vs baseline 14.750, reduction 62.2%)
+   PASS: cancel-risk PR-AUC at least 2 x the positive rate (PR-AUC 0.323 vs 0.131 (positive rate 0.066))
+   PASS: predicted probabilities contain no NaN (0 NaN in 2392)
+
+[PASS] output gate
+   PASS: cancel-risk labels are only 0 or 1 (threshold 0.6, labels [0, 1], 402 flagged of 2392)
+   PASS: ETA predictions are all positive (min 21.90, max 136.98, 0 invalid of 2392)
+
+RELEASE GATES: FAILED -> data-quality gate
+[exit status 1]
+```
+
+The 5 percent minority-share threshold is configurable (`--min-minority`) because the gate is meant to catch a broken or constant label column, not genuine rarity, so a naturally rare event such as fraud at 0.5 percent is handled by lowering the threshold on purpose rather than failing every release.
+<!-- END gates -->
