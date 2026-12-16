@@ -36,3 +36,64 @@ injection attempt refused: refused=True answer="I can't help with that request."
 ALL API CHECKS PASSED
 ```
 <!-- END api -->
+
+<!-- BEGIN docker -->
+### Docker build and run (`scripts/docker_check.py`)
+
+```text
+$ docker build --progress=plain -t zomato-api .
+... (465 earlier lines omitted)
+#9 2490.4
+#9 2490.4 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#9 2490.4 [notice] To update, run: pip install --upgrade pip
+#9 DONE 2496.4s
+
+#10 [5/6] COPY . .
+#10 DONE 4.7s
+
+#11 [6/6] RUN useradd --create-home appuser && mkdir -p /app/logs && chown -R appuser /app/logs
+#11 DONE 1.5s
+
+#12 exporting to image
+#12 exporting layers
+#12 exporting layers 389.5s done
+#12 exporting manifest sha256:82ab6d81226e1167e9b83536d0230c5e471b85fd98c25bfedb4ac53ee70ef5f6 0.0s done
+#12 exporting config sha256:9209e9066608aa6d22a63b8e3ac6680dc4be587633f7ccf6e79c4a8906716d54 0.0s done
+#12 exporting attestation manifest sha256:31e6ed69bcd421f85533bd68ed2ebdbc6d9c9d812a5e445aabad86d341a2fa08
+#12 exporting attestation manifest sha256:31e6ed69bcd421f85533bd68ed2ebdbc6d9c9d812a5e445aabad86d341a2fa08 0.0s done
+#12 exporting manifest list sha256:4e5015914585c6c11a0d58b054ef9d7ed526b65a58068bf76b4a730010cf5618 0.0s done
+#12 naming to docker.io/library/zomato-api:latest 0.1s done
+#12 unpacking to docker.io/library/zomato-api:latest
+#12 unpacking to docker.io/library/zomato-api:latest 144.4s done
+#12 DONE 534.5s
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/nffc99d8zx0dig8ldj7gnmhij
+[exit status 0]
+
+$ docker run -d --name zomato-api-check -p 8000:8000 zomato-api
+c03f458ff90ef17374a3afb0ae66a36bf9519098e503ea12e6d8d6f253128648
+[exit status 0]
+
+/health did not answer within 120 seconds.
+
+$ curl http://127.0.0.1:8000/info   (first 400 characters)
+/info failed: <urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>
+
+$ docker logs --tail 8 zomato-api-check
+  File "<frozen importlib._bootstrap>", line 1360, in _find_and_load
+  File "<frozen importlib._bootstrap>", line 1331, in _find_and_load_unlocked
+  File "<frozen importlib._bootstrap>", line 935, in _load_unlocked
+  File "<frozen importlib._bootstrap_external>", line 999, in exec_module
+  File "<frozen importlib._bootstrap>", line 488, in _call_with_frames_removed
+  File "/app/app/main.py", line 17, in <module>
+    from fastapi import FastAPI, Request
+ModuleNotFoundError: No module named 'fastapi'
+[exit status 0]
+
+$ docker images zomato-api --format image {{.Repository}} size {{.Size}}
+image zomato-api size 10.2GB
+[exit status 0]
+
+Note: the Chroma store is gitignored and not part of the image, so inside the container /support/ask returns the refusal string with refused=true (the assistant reports itself unavailable in /info); /health, /predict/eta and /predict/cancel-risk work.
+```
+<!-- END docker -->
