@@ -372,7 +372,6 @@ Mean absolute difference between your scores and the judge's: **1.00**; share wi
 | 14 | 5 | 5 | 0 |
 
 **Analysis**: 
-
 The low-scoring cases can be traced back to different stages of the pipeline. Questions 12 and 14 were retrieved correctly because the relevant policy was provided, so the remaining errors come from the generation stage rather than retrieval. For Question 12, the model directly contradicted the policy by claiming that two coupon codes could be combined, even though the policy explicitly states that code stacking is not allowed. This is a generation failure caused by the model ignoring or misinterpreting the supplied evidence. Question 14 was answered correctly because both retrieval and generation succeeded.
 
 Question 8 is a different type of failure. The policy fully answers the request, but the model asked for clarification instead of using the retrieved information. Since the relevant context was available, this is again a generation or prompt-following issue rather than a retrieval problem.
@@ -382,4 +381,5 @@ Question 6 shows partial use of the policy. The retrieved document states that t
 Question 11 demonstrates a smaller generation error. The answer correctly states that the allergy can be flagged and communicated to the restaurant, but it replaces the policy warning that cross-contact cannot be guaranteed with an unrelated statement about cross-contamination issues. As a result, the answer is only partially complete.
 
 Where the judge and my scores differ substantially, the largest disagreement is Question 12. The judge awarded a 4 while I awarded a 1. The policy clearly states that only one promo code may be used per order, whereas the answer says the opposite. Because the response directly contradicts the evidence, my score is closer to the policy text. A small model may have been misled by the wording of the question and produced a fluent "yes" response without grounding itself in the retrieved context. In contrast, the smaller disagreements on Questions 1, 2, and 11 arise because the answers were broadly correct but omitted details from the policy. Those are more naturally scored as partially complete rather than fully correct responses.
+
 <!-- END task6 -->
