@@ -4,7 +4,8 @@ replaces only its own section, and sections are kept in the order given by ORDER
 import re
 from pathlib import Path
 
-ORDER = ["task1", "task2", "task3", "task4", "task5", "task6"]
+ORDER = ["task1", "task2", "task3", "task4", "task5", "task6",
+         "overview", "api", "packaging", "gates", "monitoring", "drift", "fairness", "privacy", "oversight"]   # Part D keys, then Part E keys
 
 
 def upsert_section(path, key, markdown, title="# Part D: Support assistant: triage, retrieval-augmented answers, guardrails and evaluation\n"):

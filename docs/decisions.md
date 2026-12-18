@@ -1,6 +1,6 @@
 # Decision records and risk register
 
-*Draft: the numbers come from the saved models and files; check that the reasoning matches what you actually decided and add your own.*
+*The numbers come from the saved models and files; check that the reasoning matches what you actually decided and add your own.*
 
 ## DR-1: Choose the cancel-risk threshold by business cost, not 0.5
 - **Context.** About 7% of orders cancel, a missed cancellation costs INR 120 and a needless intervention INR 15; accuracy and the default 0.5 ignore this asymmetry.

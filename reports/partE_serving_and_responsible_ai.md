@@ -1,5 +1,95 @@
 # Part E: Serving, MLOps, monitoring and responsible AI
 
+<!-- BEGIN overview -->
+## Overview
+
+| task | what | code | evidence |
+| --- | --- | --- | --- |
+| 1 | FastAPI service: validated prediction and support endpoints, models loaded once at start-up | `app/main.py`, `app/schemas.py` | `tests/api_checks.py`, block "api" of `docs/verification_log.md` |
+| 2 | Docker image and pinned requirements | `Dockerfile`, `.dockerignore`, `requirements.txt`, `requirements-api.txt`, `scripts/make_requirements.py` | `scripts/docker_check.py`, block "docker" of the log |
+| 3 | Release gates (data quality, model, output) with a passing and a failing run | `mlops/pipeline_gates.py`, `mlops/gates_demo.py` | block "gates" of the log |
+| 4 | Structured logging, counters, gauge, latency percentiles | `mlops/monitoring.py`, `mlops/simulate_traffic.py` | block "monitoring" of the log |
+| 5 | Drift detection with KS and PSI | `mlops/drift.py` | section 5 below |
+| 6 | Responsible AI: fairness, privacy, model cards, decisions, oversight | `scripts/partE_fairness_oversight.py`, `scripts/partE_docs.py`, `docs/` | sections 6(i), 6(ii), 6(iv) below, `docs/model_card_*.md`, `docs/decisions.md` |
+<!-- END overview -->
+
+<!-- BEGIN api -->
+## 1. FastAPI service
+
+`GET /`, `GET /health`, `GET /info`, `GET /metrics`, `POST /predict/eta`, `POST /predict/cancel-risk` and `POST /support/ask`. Both prediction pipelines, the cancel-risk threshold and the support assistant are loaded once at start-up
+(a FastAPI lifespan handler), never per request. Request bodies are validated by Pydantic (`app/schemas.py`): every field is required, `weather` and `city` are restricted to their allowed values, `items` must be at least 1, and
+unknown fields such as `prep_time_min` are rejected with a 422, because that column is excluded by the leakage register.
+
+**No training-serving skew.** Both saved pipelines begin with `FunctionTransformer(build_features, kw_args={"freq_counts": ...})`, the same function used in training; the service passes raw order columns and the training-set restaurant counts travel inside the pipeline.
+`tests/api_checks.py` asserts this and compares the API with the offline pipelines on five complete test rows: the maximum absolute difference is below 1e-9 (it was 0.0 in the run in the log). The same script checks 200 responses, six kinds of invalid body (422 on both prediction endpoints),
+and that an injection attempt on `/support/ask` is refused by the input guard.
+
+`/support/ask` applies the full path of Part D (input guard, harm policy, similarity guard, grounded generation, output guard). Where the assistant cannot be loaded (for example in the lean Docker image), it returns the refusal text with `refused: true` and says so in `/info`.
+
+*Analysis:* 
+The training-serving parity test ensures that the model produces consistent predictions during development and deployment. Since both environments use the same build_features function, the risk of generating different features for identical inputs is reduced. The test confirmed this consistency, with a maximum prediction difference of 0.0 across five test orders.
+
+This is important because even a small difference in feature engineering between training and production could change the model's predictions and affect their reliability. The test would also help detect future changes made to feature processing in only one environment.
+
+However, testing five orders does not guarantee consistency across every possible input. Additional tests covering missing values, unusual order combinations, and boundary conditions would provide stronger confidence in the deployed system.
+<!-- END api -->
+
+<!-- BEGIN packaging -->
+## 2. Packaging
+
+The image is `python:3.12-slim` with a non-root user, a health check, and the dependency layer before the code layer so rebuilds are fast. It copies the models and `data/` (the service needs `data/restaurants.csv` because `build_features` joins it).
+**The first build installed the full `requirements.txt` and produced a 10.2 GB image** (about 40 minutes), because pip pulled the CUDA builds of torch, and the container then failed because `fastapi` was missing from that file. Both were fixed:
+`requirements.txt` stays the full pinned list for local work, and the image installs `requirements-api.txt`, a pinned runtime subset (numpy, pandas, scipy, scikit-learn, xgboost, joblib, fastapi, uvicorn, pydantic, starlette) generated from the same environment by `scripts/make_requirements.py`.
+The final image is **1.24GB**. Inside the container `/health`, `/info`, `/predict/eta` and `/predict/cancel-risk` work, and `/support/ask` refuses because torch, the retrieval stack and the Chroma store are not part of the image (a stated alternative; see the docker block of the log).
+
+*Analysis:* 
+The initial Docker image was unnecessarily large because it included dependencies required for model development rather than just production inference. By separating runtime dependencies from development dependencies, the image size was reduced from 10.2 GB to 1.24 GB.
+
+This demonstrates the importance of keeping deployment environments lightweight, as smaller images are easier to distribute, rebuild, and maintain.
+
+However, this optimization introduces a trade-off. The prediction endpoints work successfully, but the support assistant cannot run inside the lightweight container because its additional dependencies and retrieval components are excluded.
+
+For a production environment, I would prefer deploying the support assistant as a separate service. This would allow the prediction API to remain lightweight while the assistant runs with its own dependencies and computing resources. It would also allow both services to be maintained and scaled independently.
+<!-- END packaging -->
+
+<!-- BEGIN gates -->
+## 3. Release gates
+
+`mlops/pipeline_gates.py` runs three gates and exits with status 1 if any fails: the **data-quality gate** (no missing values after the pipeline's imputation, exact expected feature count, binary target, no constant feature, minority share at least 5 percent, configurable),
+the **model gate** (ETA test RMSE at least 30 percent below the train-mean baseline, cancel-risk PR-AUC at least twice the positive rate, no NaN probabilities) and the **output gate** (cancel labels only 0 or 1, ETA predictions all positive).
+`mlops/gates_demo.py` runs it twice for the log: once on the real data (exit status 0) and once on a copy of the training data with `distance_km` made constant (exit status 1, the data-quality gate names the constant feature). Both statuses are in the log.
+
+*Analysis:* 
+The release gates act as an automated quality-control mechanism before a model is deployed. They check whether the input data meets expectations, whether the models achieve minimum performance requirements, and whether their predictions are valid.
+
+The experiment demonstrates that these checks work as intended. The original dataset passed all gates, while the modified dataset containing a constant distance feature was rejected by the data-quality gate.
+
+However, passing these checks does not necessarily mean that a model is completely reliable or suitable for production. A model could satisfy the accuracy requirements while still producing inconsistent results for different customer groups or experiencing performance degradation as data distributions change.
+
+Therefore, I would treat release gates as the first level of protection rather than a complete evaluation framework. Fairness analysis, drift monitoring, and periodic performance reviews should complement these automated checks.
+<!-- END gates -->
+
+<!-- BEGIN monitoring -->
+## 4. Monitoring and logging
+
+`mlops/monitoring.py` keeps a **counter** (total predictions and errors, per endpoint), a **gauge** (share of the last 100 cancel-risk predictions that were flagged) and a **latency distribution** (P50, P95, P99), exposed at `GET /metrics`.
+Every served prediction appends one JSON line to `logs/predictions.jsonl` (gitignored) with exactly: timestamp, model version, endpoint, prediction, confidence, latency in ms. Request bodies, customer fields and the support message text are never logged;
+`mlops/simulate_traffic.py` asserts this. Confidence is the probability of the predicted class for cancel-risk, the top retrieval similarity for the assistant, and null for ETA (a point regression has no probability).
+
+After 200 simulated requests (10 warm-up requests excluded) the handler latency was mean 11.74 ms, P50 10.95 ms, P95 15.44 ms, P99 22.16 ms. The 20 sample log lines and the full table (server and client side) are in the monitoring block of `docs/verification_log.md`.
+
+*Analysis:* 
+The monitoring results show an average response time of 11.74 ms, while the P50 latency is 10.95 ms and the P99 latency is 22.16 ms.
+
+Although the average response time appears low, it does not fully represent the experience of customers receiving slower responses. The P99 latency indicates that approximately 99% of measured requests completed within 22.16 ms, while the slowest 1% took longer.
+
+The P99 is approximately 2.02 times the P50, showing that some requests take considerably longer than a typical request.
+
+This difference could be caused by factors such as garbage collection, operating-system scheduling, or variations in request processing. Since warm-up requests were excluded, initial model-loading effects are less likely to explain the measured gap.
+
+Under real production traffic, I would monitor latency at different concurrency levels, CPU and memory utilization, and response times for each endpoint separately. This would help determine whether the slower requests are caused by increased system load or specific operations.
+<!-- END monitoring -->
+
 <!-- BEGIN drift -->
 ## 5. Drift detection
 
@@ -48,8 +138,16 @@ reference range fall in the first or last bin). Missing values are ignored for t
 In (a) no feature has a PSI above 0.2, as expected for a random split of the same data; in (b) the shifted `distance_km` and the weather mix are flagged. `promo_used` has two values, so its
 quantile edges collapse to a single bin and its PSI is 0 by definition (a limit of PSI on binary features; the KS statistic and the share of 1s are the better signal there).
 
-**Retraining rule** (draft; rewrite in your own words): retrain and re-run the release gates when any model feature has a PSI above 0.2 for two consecutive weekly checks, or when the monitored
-cancel-risk flag share moves outside the range seen in validation. A PSI between 0.1 and 0.2 triggers investigation only, and a drift in `prep_time_min`, which the model does not use, is reported but does not by itself trigger retraining.
+**Retraining rule**: 
+The drift analysis shows that the original training and test datasets have very similar feature distributions, with PSI values well below 0.1. However, after increasing delivery distances and introducing more heavy-rain orders, the monitoring system detected significant changes in distance (PSI = 4.8945) and weather (PSI = 0.2326).
+
+These results demonstrate that the monitoring system can identify substantial changes in the characteristics of incoming orders.
+
+My retraining strategy would be to trigger a model review and retraining process when any model input feature exceeds a PSI of 0.2 for two consecutive weekly monitoring periods. The retrained model must also pass the release gates before deployment.
+
+A PSI between 0.1 and 0.2 would trigger further investigation rather than immediate retraining. Changes in prep_time_min would be monitored but would not independently trigger retraining because this variable is excluded from the model.
+
+Importantly, detecting drift does not automatically mean that prediction accuracy has deteriorated. Therefore, I would also examine recent model performance before deciding whether retraining is necessary.
 <!-- END drift -->
 
 <!-- BEGIN fairness -->
@@ -72,38 +170,28 @@ penalise, but it is a model feature and a proxy for where customers live, so the
 | Equal-opportunity difference (max - min TPR) | 0.1918 | gap in the share of real cancellations that are caught |
 | Selection ratio (min / max selection rate) | 0.729 | **below 0.80: flagged** |
 
-**Interpretation** (draft; rewrite in your own words after reading the table): the true cancellation rate differs by city on the test set (Bengaluru 0.064, Delhi 0.056, Hyderabad 0.068, Mumbai 0.055, Pune 0.087),
-so some difference in selection rate is expected from a model that works, and a gap in selection rate alone is not proof of unfair treatment. The numbers that matter more are the TPR and FPR: a city
-with a lower TPR has real cancellations that the model misses more often, a city with a higher FPR has more customers contacted without need. Each city has only 25 to 41 real cancellations,
-so one extra caught or missed cancellation moves a city's TPR by about 4.0 points at most, and the Wilson intervals above overlap widely: the differences should be treated as
-indications to monitor, not as established bias. Equal selection rates would also be the wrong target when base rates differ.
+**Interpretation**: 
+The fairness analysis shows that cancellation-risk predictions vary across cities. Mumbai has the highest selection rate of 19.8%, while Delhi has the lowest at 14.4%, resulting in a demographic parity difference of approximately 5.4 percentage points.
 
-**Mitigation proposal** (draft): choose a separate threshold per city on the training out-of-fold predictions so that the TPR is about equal across cities (an equal-opportunity adjustment), keeping the
-cost-based threshold as the overall anchor. Trade-off: a lower threshold in a city raises its TPR but also its FPR and therefore the number of needless interventions and the total cost, and with so few
-positives per city the per-city thresholds would themselves be noisy and could overfit; the gain in parity has to be weighed against that cost and instability.
+However, different selection rates do not necessarily indicate unfair treatment because the actual cancellation rates also vary between cities. For example, Pune has a higher observed cancellation rate than the other cities.
+
+The more important concern is the difference in the model's ability to identify actual cancellations. Mumbai achieves the highest recall (65.5%), while Pune has the lowest (46.3%). This means the model misses a larger proportion of genuine cancellations in Pune.
+
+False-positive rates also differ. Mumbai has the highest FPR of 17.1%, indicating that more completed orders are unnecessarily flagged compared with the other cities.
+
+However, each city contains only 25 to 41 cancellations, and the confidence intervals overlap considerably. Therefore, these findings suggest possible disparities that require further investigation rather than providing conclusive evidence of unfairness.
+
+**Mitigation proposal**: 
+To reduce differences in cancellation detection across cities, I would explore adjusting the classification threshold separately for each city using out-of-fold predictions from the training data.
+
+The objective would be to bring the true-positive rates closer together so that genuine cancellations have a more similar chance of being detected regardless of city.
+
+However, reducing a city's threshold would also increase false positives, resulting in more unnecessary customer confirmation calls and higher operational costs.
+
+Another challenge is the limited number of cancelled orders in each city, which could make city-specific thresholds unstable and sensitive to small changes in the data.
+
+Therefore, I would compare the fairness improvements against the additional business costs and validate the thresholds on independent data before considering deployment.
 <!-- END fairness -->
-
-<!-- BEGIN oversight -->
-## 6(iv). Human oversight policy
-
-Bands for the cancel-risk score. The upper edge **0.60** is the cost-optimal threshold chosen in Part B Stage 2 (INR 120 per missed cancellation, INR 15 per needless intervention). It is
-confirmed here by recomputing the cost sweep from the saved pipeline's out-of-fold predictions on the training set (same 5 stratified folds, seed 42): optimum 0.60; identical to the saved result.
-At that threshold the marginal orders cancel at about the call break-even rate c_FP / (c_FP + c_FN) = 0.111, which is why a human call is not worth making below it. A cheaper action has a lower
-break-even rate: a confirmation message is worth sending when (cancel rate) x (share prevented) x INR 120 exceeds its cost, i.e. above 0.056 (this uses the assumed message cost and prevention rate below). The lower edge
-**0.20** is the lowest score at which the training out-of-fold cancel rate of the band from that score up to 0.60 still exceeds 0.056 (at least 30 orders in the band).
-
-| band | cancel-risk score | action | orders per 1,000 (test) | orders per 1,000 (train OOF) | cancel rate in band (test) | cost per 1,000 orders (INR, test) |
-| --- | --- | --- | --- | --- | --- | --- |
-| low | below 0.20 | no action | 390.05 | 394.65 | 0.02 | 752.51 |
-| middle | 0.20 to below 0.60 | proactive confirmation message | 441.89 | 449.62 | 0.05 | 2850.33 |
-| high | 0.60 and above | human support call | 168.06 | 155.73 | 0.21 | 1981.61 |
-
-**Cost implication on the test set, per 1,000 orders:** no action at all INR 7876; the Stage 2 policy (human call at or above 0.60 only, nothing below) INR 5543; this three-band policy INR 5584.
-Costs for the high band and the low band follow the Stage 2 accounting. **Assumptions for the middle band, not taken from the brief:** a confirmation message costs INR 2 and prevents 30% of the
-cancellations in that band; if messages work less well or cost more, the saving shrinks or disappears, and the first thing to measure after release is the real prevention rate (constants `MESSAGE_COST` and `MESSAGE_SAVE_RATE` at the top of `scripts/partE_fairness_oversight.py`).
-**Does the middle band pay off?** Not on the test set: the middle band's cancel rate (0.053) is below its break-even 0.056, so under these assumptions the policy costs INR 41 per 1,000 orders MORE than the Stage 2 policy. The band edges were chosen on training data only, so this is an honest out-of-sample result; with a cheaper message or a better prevention rate the band would pay, and the assumptions are the thing to measure after release.
-Humans stay in the loop for the high band (an agent decides how to contact the customer, and can override), and the bands and their volumes are reviewed whenever the drift check flags a model feature.
-<!-- END oversight -->
 
 <!-- BEGIN privacy -->
 ## 6(ii). Privacy
@@ -159,3 +247,25 @@ data is still personal data; anonymisation changes the data so that nobody can r
 that must be protected, retained and deleted on request, and together with the timestamp it would allow one customer's behaviour to be reconstructed. `mlops/monitoring.py` therefore writes exactly six fields and the traffic simulation asserts that no request field, e-mail or long number appears in the file.
 If a future debugging need requires tracing a single request, a random request id (unrelated to any customer) can be added instead of a customer pseudonym.
 <!-- END privacy -->
+
+<!-- BEGIN oversight -->
+## 6(iv). Human oversight policy
+
+Bands for the cancel-risk score. The upper edge **0.60** is the cost-optimal threshold chosen in Part B Stage 2 (INR 120 per missed cancellation, INR 15 per needless intervention). It is
+confirmed here by recomputing the cost sweep from the saved pipeline's out-of-fold predictions on the training set (same 5 stratified folds, seed 42): optimum 0.60; identical to the saved result.
+At that threshold the marginal orders cancel at about the call break-even rate c_FP / (c_FP + c_FN) = 0.111, which is why a human call is not worth making below it. A cheaper action has a lower
+break-even rate: a confirmation message is worth sending when (cancel rate) x (share prevented) x INR 120 exceeds its cost, i.e. above 0.056 (this uses the assumed message cost and prevention rate below). The lower edge
+**0.20** is the lowest score at which the training out-of-fold cancel rate of the band from that score up to 0.60 still exceeds 0.056 (at least 30 orders in the band).
+
+| band | cancel-risk score | action | orders per 1,000 (test) | orders per 1,000 (train OOF) | cancel rate in band (test) | cost per 1,000 orders (INR, test) |
+| --- | --- | --- | --- | --- | --- | --- |
+| low | below 0.20 | no action | 390.05 | 394.65 | 0.02 | 752.51 |
+| middle | 0.20 to below 0.60 | proactive confirmation message | 441.89 | 449.62 | 0.05 | 2850.33 |
+| high | 0.60 and above | human support call | 168.06 | 155.73 | 0.21 | 1981.61 |
+
+**Cost implication on the test set, per 1,000 orders:** no action at all INR 7876; the Stage 2 policy (human call at or above 0.60 only, nothing below) INR 5543; this three-band policy INR 5584.
+Costs for the high band and the low band follow the Stage 2 accounting. **Assumptions for the middle band, not taken from the brief:** a confirmation message costs INR 2 and prevents 30% of the
+cancellations in that band; if messages work less well or cost more, the saving shrinks or disappears, and the first thing to measure after release is the real prevention rate (constants `MESSAGE_COST` and `MESSAGE_SAVE_RATE` at the top of `scripts/partE_fairness_oversight.py`).
+**Does the middle band pay off?** Not on the test set: the middle band's cancel rate (0.053) is below its break-even 0.056, so under these assumptions the policy costs INR 41 per 1,000 orders MORE than the Stage 2 policy. The band edges were chosen on training data only, so this is an honest out-of-sample result; with a cheaper message or a better prevention rate the band would pay, and the assumptions are the thing to measure after release.
+Humans stay in the loop for the high band (an agent decides how to contact the customer, and can override), and the bands and their volumes are reviewed whenever the drift check flags a model feature.
+<!-- END oversight -->
