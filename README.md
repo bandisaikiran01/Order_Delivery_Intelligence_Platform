@@ -16,7 +16,7 @@ Everything is plain text and Python scripts (no notebooks). Seed **42** is used 
 ## 2. Reproduce from a fresh clone
 
 ```powershell
-git clone https://github.com/bandisaikiran01/Capstone_Project.git
+git clone https://github.com/bandisaikiran01/Order_Delivery_Intelligence_Platform.git
 cd Capstone_Project
 python -m venv .venv
 .venv\Scripts\Activate.ps1                      # on Linux or macOS: source .venv/bin/activate
